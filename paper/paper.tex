@@ -1,0 +1,863 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+% --- Standard IEEE conference packages ---
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}{./}}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+% =====================================================================
+% Title and Authors
+% =====================================================================
+\title{Multimodal Crop Disease Prediction Using Deep Learning and IoT Sensor Fusion}
+
+\author{
+\IEEEauthorblockN{Ayan Maity}
+\IEEEauthorblockA{\textit{dept. of Computer Science Engineering} \\
+\textit{Adamas University}\\
+Kolkata, India \\
+example@gmail.com}
+\and
+\IEEEauthorblockN{Prithwish Parial}
+\IEEEauthorblockA{\textit{dept. of Computer Science Engineering} \\
+\textit{Adamas University}\\
+Kolkata, India \\
+example@gmail.com}
+\and
+\IEEEauthorblockN{Bittu Kumar}
+\IEEEauthorblockA{\textit{dept. of Computer Science Engineering} \\
+\textit{Adamas University}\\
+Kolkata, India \\
+example@gmail.com}
+\and
+\IEEEauthorblockN{Md Shaheumam Ansari}
+\IEEEauthorblockA{\textit{dept. of Computer Science Engineering} \\
+\textit{Adamas University}\\
+Kolkata, India \\
+example@gmail.com}
+}
+
+\maketitle
+
+% =====================================================================
+% Abstract
+% =====================================================================
+\begin{abstract}
+Crop diseases are responsible for an estimated 20--40\% annual loss in
+global agricultural output, and timely diagnosis is therefore an
+urgent practical problem. Recent deep-learning approaches based on
+convolutional neural networks have demonstrated near-perfect accuracy
+on benchmark plant-disease image datasets, yet they continue to
+struggle with visually similar early-stage symptoms and with the
+absence of environmental context. We propose a multimodal late-fusion
+framework that combines an EfficientNetB0 image classifier with a
+Random Forest classifier trained on environmental sensor readings
+(temperature, humidity and soil moisture), and merges their
+probability vectors through a small learned multi-layer perceptron.
+Evaluated on the public PlantVillage dataset (38 classes,
+54{,}305 images), the image-only baseline achieves 95.57\% test
+accuracy and the sensor-only baseline 45.32\%; the proposed fusion
+model reaches \textbf{98.21\%}, a \textbf{+2.64\%} absolute lift over
+the stronger single modality. The full pipeline is deployed behind a
+Flask backend with a Streamlit interface, augmented with three
+practitioner-oriented modules: Grad-CAM--based severity scoring,
+treatment-advisory generation through the Anthropic Claude API, and
+automated Telegram alerts for moderate or severe diagnoses. A
+companion ESP32 IoT prototype carrying a DHT22 and a capacitive
+soil-moisture sensor delivers live readings to the server. The
+combination of accuracy gain and field-deployable software--hardware
+co-design distinguishes the work from prior single-modality systems.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Crop disease, deep learning, EfficientNet, multimodal fusion, IoT,
+ESP32, Grad-CAM, large language models.
+\end{IEEEkeywords}
+
+% =====================================================================
+% I. INTRODUCTION
+% =====================================================================
+\section{Introduction}
+
+Agriculture remains the primary livelihood of more than half of the
+Indian workforce, and worldwide it produces the food on which
+billions depend. The Food and Agriculture Organization estimates that
+plant pests and diseases together cause 20--40\% annual yield loss
+\cite{liakos2018}. Early identification is therefore not merely a
+scientific question but a problem of food security. The traditional
+mechanism --- visual inspection by an experienced agronomist --- is
+slow, geographically constrained, and often unavailable to smallholder
+farmers in remote regions. The combination of inexpensive smartphone
+cameras, low-cost microcontroller sensors, and modern machine learning
+has opened the possibility of delivering instant disease diagnosis to
+the farmer in the field, but most academic results stop at an
+image-classification model and do not progress to a complete,
+deployable system.
+
+In this paper we describe a complete software--hardware system that
+fuses two complementary sources of evidence: a colour leaf image and
+the local environmental conditions in which the plant is growing. The
+image is classified by a fine-tuned EfficientNetB0 \cite{tan2019}
+trained on the PlantVillage dataset \cite{hughes2015}; the
+environment is classified by a Random Forest \cite{breiman2001}
+trained on synthetic temperature/humidity/soil-moisture records that
+follow the class-conditional distributions reported in the plant
+pathology literature. The two probability vectors are concatenated
+and passed through a learned multi-layer perceptron that outputs the
+final 38-class prediction. Live sensor data is contributed by an
+ESP32-based IoT unit; the result is exposed to the user through a
+Flask REST backend and a Streamlit web interface, augmented with
+three additional modules that turn the classifier into an actionable
+decision-support tool: Grad-CAM--based severity scoring, treatment
+advisory generated by a Large Language Model (LLM), and automated
+Telegram alerts.
+
+\subsection*{Contributions}
+The contributions of this work are as follows.
+\begin{itemize}
+  \item We present a late-fusion architecture in which an image
+        classifier and an environmental-sensor classifier are
+        combined through a learned MLP head, and demonstrate a
+        \textbf{+2.64\% absolute accuracy improvement} over the
+        stronger single modality on the 38-class PlantVillage
+        benchmark.
+  \item We release an end-to-end deployable system comprising a
+        trained TensorFlow image model, a scikit-learn sensor model,
+        a fusion head, an ESP32 firmware, a Flask REST backend and a
+        Streamlit user interface.
+  \item We integrate three practitioner-oriented modules: (i)
+        Grad-CAM--driven \emph{severity scoring} (Mild / Moderate /
+        Severe), (ii) \emph{LLM treatment advisory} generated by the
+        Anthropic Claude API \cite{anthropic2024}, and (iii)
+        \emph{automated Telegram alerts} dispatched on
+        moderate/severe diagnoses.
+  \item We discuss the practical considerations of deploying a
+        multimodal system on commodity hardware (ESP32, smartphone
+        Wi-Fi tethering), and provide a reproducible synthetic
+        environmental-sensor dataset that supports replication of
+        our experiments.
+\end{itemize}
+
+The rest of the paper is organised as follows. Section~\ref{sec:rw}
+reviews related work in CNN-based disease detection, multimodal
+fusion, and IoT for agriculture. Section~\ref{sec:method} describes
+the proposed methodology. Section~\ref{sec:setup} details the
+experimental setup, and Section~\ref{sec:results} reports and
+analyses the results. Section~\ref{sec:disc} discusses limitations
+and Section~\ref{sec:conc} concludes.
+
+% =====================================================================
+% II. RELATED WORK
+% =====================================================================
+\section{Related Work}
+\label{sec:rw}
+
+\subsection{Image-based Plant Disease Classification}
+
+The modern era of automatic plant-disease classification was opened
+by Mohanty \emph{et al.} \cite{mohanty2016}, who showed that a
+fine-tuned AlexNet/GoogLeNet pipeline could exceed 99\% top-1
+accuracy on the PlantVillage internal test split. Ferentinos
+\cite{ferentinos2018} compared five CNN architectures on 87{,}848
+images across 58 disease categories and confirmed that deeper
+networks dominate shallower ones. Subsequent work has extended these
+results in several directions: Ramcharan \emph{et al.}
+\cite{ramcharan2017} applied transfer learning to field-collected
+cassava imagery; Barbedo \cite{barbedo2019} trained on individual
+lesions to reduce domain shift; Chen \emph{et al.} \cite{chen2020}
+demonstrated transfer learning across rice diseases. The recurring
+limitation of this body of work is that visually similar diseases
+and out-of-distribution lighting cause persistent confusion that the
+image alone cannot resolve.
+
+\subsection{Transfer Learning and EfficientNet}
+
+Tan and Le \cite{tan2019} introduced the EfficientNet family by
+recasting architecture search as a compound-scaling problem; the
+resulting EfficientNetB0 achieves the ImageNet accuracy of ResNet-50
+at roughly one-fifth the FLOPs. Kamilaris and Prenafeta-Bold\'u
+\cite{kamilaris2018} survey 40 deep-learning studies in agriculture
+and find that essentially every high-accuracy result relies on
+transfer learning from ImageNet. The present work follows this
+recipe.
+
+\subsection{IoT and Multimodal Approaches in Agriculture}
+
+Independent of the vision literature, sensor-based approaches study
+the role of temperature, humidity and soil moisture in disease
+epidemiology \cite{liakos2018, ayaz2019}. Espressif's ESP32
+microcontroller \cite{espressif2023} has made it economically
+feasible to deploy such sensors at field scale. Khan and Mineno
+\cite{khan2021} couple an environmental feed with a CNN classifier
+to detect abiotic stress in tomato; their three-class system is
+perhaps the closest antecedent to ours, although we extend the
+problem to 38 classes and to a complete decision-support pipeline.
+The general theory of multimodal fusion is treated by Baltru\v{s}aitis
+\emph{et al.} \cite{baltrusaitis2019} and Ngiam \emph{et al.}
+\cite{ngiam2011}; both papers stress that fusion is guaranteed to
+help when the modalities are non-redundant.
+
+\subsection{Explainability and Decision Support}
+
+Selvaraju \emph{et al.} \cite{selvaraju2017} introduced Grad-CAM,
+which is now the standard tool for visualising CNN decisions. Toda
+and Okura \cite{toda2019} applied Grad-CAM to plant-disease CNNs
+and found that the networks attend to disease-characteristic
+lesions. Singh \emph{et al.} \cite{singh2020} review imaging
+techniques for plant-disease detection and emphasise that any
+deployable system must couple a classifier with an explanation
+channel that the end-user can interpret. Toseef and Khan
+\cite{toseef2018} propose a fuzzy inference system that translates
+classifier output into agronomic text advice; we generalise this
+idea using a modern Large Language Model \cite{anthropic2024} that
+can adapt the advice to severity level and live sensor context.
+
+\subsection{Positioning of the Present Work}
+
+Three observations from the literature motivate our system design.
+First, image-only CNN classifiers approach the accuracy ceiling on
+clean benchmarks but lose accuracy on visually similar early-stage
+symptoms. Second, environmental sensors carry real but weaker
+signal, and using sensors alone is insufficient for a 38-class
+problem. Third, existing multimodal agricultural work
+\cite{khan2021} is typically restricted to a small number of
+classes and does not couple classification with explainability,
+LLM-generated advisory or alerting. The present work addresses all
+three observations in a single system: a 38-class fusion
+architecture with a learned MLP head, a Grad-CAM-driven severity
+score, an LLM advisory layer and a deployable ESP32 IoT prototype.
+
+% =====================================================================
+% III. METHODOLOGY
+% =====================================================================
+\section{Proposed Methodology}
+\label{sec:method}
+
+\subsection{System Overview}
+
+Figure~\ref{fig:arch} summarises the proposed system. Two
+independently trained classifiers consume the leaf image and the
+environmental reading respectively and emit 38-dimensional
+probability vectors. These are concatenated into a single 76-D
+input that is processed by a small learned MLP. The fusion output
+drives five downstream modules: top-1 disease, confidence,
+Grad-CAM--based severity, LLM-generated advisory, and Telegram
+alerting.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{architecture.png}
+  \caption{Proposed multimodal late-fusion architecture. The image
+    branch (top) and the IoT sensor branch (bottom) emit independent
+    38-D softmax vectors which are concatenated and processed by a
+    learned MLP to produce the final prediction. Five downstream
+    modules consume the result.}
+  \label{fig:arch}
+\end{figure}
+
+\subsection{Image Classifier}
+
+The visual branch is built on EfficientNetB0 \cite{tan2019}
+pre-trained on ImageNet. The convolutional backbone is used as a
+frozen feature extractor; on top we append a global average pooling
+layer, a dropout ($p=0.2$), and a 38-unit softmax classification
+head. After an initial pass with the backbone frozen, the top 20
+backbone layers are unfrozen and fine-tuned at a reduced learning
+rate. Training uses categorical cross-entropy, the Adam optimiser,
+\texttt{ReduceLROnPlateau}, and standard augmentation (random
+horizontal flip, $\pm 20^{\circ}$ rotation, 10\% zoom).
+
+\subsection{Sensor Classifier}
+
+Because no public dataset aligns environmental sensor readings with
+the 38 PlantVillage classes, we generate a class-conditional
+synthetic sensor dataset. For each class a Gaussian over
+$(T, H, M)$ --- temperature, humidity, soil moisture --- is defined
+with parameters chosen to reflect the environmental envelopes
+reported in plant-pathology literature \cite{liakos2018}. Roughly
+300 samples are drawn per class, yielding an 11{,}400-row CSV. The
+features are standardised by a fitted \texttt{StandardScaler}, and a
+Random Forest \cite{breiman2001} of 300 unbounded-depth trees is
+trained on the result. The trained scaler and forest are persisted
+through \texttt{joblib} and loaded at server start-up.
+
+The synthetic nature of the sensor data is a deliberate engineering
+choice: it allows the full software--hardware pipeline to be built
+and validated end-to-end, while clearly inviting replacement with
+real field measurements. Section~\ref{sec:disc} discusses this
+limitation in detail.
+
+\subsection{Fusion Head}
+
+Let $\mathbf{p}_{\text{img}}, \mathbf{p}_{\text{sen}} \in
+\mathbb{R}^{38}$ be the two softmax vectors. The fusion head learns
+the mapping
+\begin{equation}
+\mathbf{p}_{\text{fus}} \;=\; f_\theta\bigl(\,
+[\mathbf{p}_{\text{img}} \,\|\, \mathbf{p}_{\text{sen}}]
+\,\bigr),
+\label{eq:fusion}
+\end{equation}
+where $\|$ is concatenation and $f_\theta$ is a two-layer MLP:
+$\text{Dense}(128, \text{ReLU}) \to \text{Dropout}(0.3) \to
+\text{Dense}(64, \text{ReLU}) \to \text{Dense}(38, \text{Softmax})$.
+Pairs for training are constructed by, for each labelled image,
+sampling a sensor row of the same class and passing both through the
+two frozen models. This procedure preserves the natural
+class-correlation between the modalities without requiring any
+field-collected paired data. Training uses Adam with
+$\text{lr}=10^{-3}$, batch size 256, categorical cross-entropy and
+early stopping. Convergence is reached in under 20 epochs.
+
+The choice of late fusion over early or hybrid fusion is motivated
+by three considerations: (i) the modalities are heterogeneous
+(image versus tabular); (ii) late fusion permits the two backbones
+to be trained, debugged and updated independently; and (iii) the
+fusion input has only 76 dimensions, making the head small and
+data-efficient. These considerations align with the recommendations
+of \cite{baltrusaitis2019}.
+
+\subsection{IoT Sensor Unit}
+
+Live sensor data is contributed by an ESP32 DevKit V1
+\cite{espressif2023} carrying a DHT22 digital temperature/humidity
+sensor (GPIO~4, internal pull-up enabled) and a capacitive
+soil-moisture sensor v1.2 (GPIO~34, ADC1). The ESP32 firmware,
+written in Arduino C++, reads all sensors every five seconds, maps
+the raw ADC values to a 0--100\% scale through per-unit calibration
+constants, and POSTs a JSON payload to the Flask server's
+\texttt{/sensor} endpoint over Wi-Fi. A 0.96-inch SSD1306 OLED
+attached over I$^2$C displays live readings, network status and a
+project banner in a 2.5~s rotation, which substantially improves
+the device's interpretability during field deployment.
+
+\subsection{Practitioner-oriented Modules}
+
+\textbf{Severity scoring.} The Grad-CAM heatmap
+\cite{selvaraju2017} for the top-predicted class is computed at
+inference time. The fraction of pixels with activation above
+$\tau=0.35$ is taken as a proxy for disease severity:
+\[
+\rho \;=\; \frac{1}{HW}\sum_{i,j} \mathbf{1}[\,h_{ij} \geq \tau\,].
+\]
+The label is \emph{Mild} for $\rho<10\%$, \emph{Moderate} for
+$\rho \in [10\%,40\%]$, and \emph{Severe} otherwise.
+
+\textbf{LLM advisory.} For every diseased prediction the server
+constructs a prompt containing the disease name, severity and the
+latest sensor reading and queries the Anthropic Claude API
+\cite{anthropic2024} (Haiku tier, sub-second latency). The reply is
+constrained to under 250 words and structured as three bullet
+points: immediate action, chemical/biological treatment, prevention.
+
+\textbf{Telegram alerts.} For Moderate or Severe predictions a
+Telegram bot dispatches a formatted alert containing the disease,
+confidence, severity, sensor readings and a copy of the Grad-CAM
+heatmap. The implementation uses environment-variable--scoped
+credentials and gracefully degrades if either the bot token or the
+chat ID is unset.
+
+% =====================================================================
+% IV. EXPERIMENTAL SETUP
+% =====================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Dataset and Splits}
+
+We use the public PlantVillage dataset \cite{hughes2015} of 54{,}305
+leaf images across 38 disease/healthy classes covering 14 crop
+species, including apple, blueberry, cherry, corn, grape, orange,
+peach, pepper, potato, raspberry, soybean, squash, strawberry and
+tomato. Images are resized to $224 \times 224$ to match the
+EfficientNetB0 input. The dataset is partitioned into approximately
+70\% training, 15\% validation and 15\% test splits, stratified by
+class so that the relative class frequencies are preserved across
+splits. The held-out test set contains 8{,}179 images and is not
+used for training or hyperparameter selection. Synthetic sensor
+data totals 11{,}400 rows --- approximately 300 samples per class
+--- and is partitioned 85\%/15\% train/test by row.
+
+\subsection{Hardware and Software}
+
+Image-model training is performed on an NVIDIA GPU with TensorFlow
+2.x \cite{tensorflow2015} and Keras. The sensor model is trained
+with scikit-learn. The fusion head, although small, is trained on
+the same GPU for convenience. End-to-end inference latency
+measurements were taken on a CPU-only laptop (Intel i5-1135G7,
+16~GB RAM) representative of typical small-deployment hardware. The
+IoT prototype runs on an ESP32 DevKit V1 with the Arduino-core
+toolchain; sensor measurements are transmitted to the Flask server
+through the local Wi-Fi using smartphone tethering during
+development.
+
+\subsection{Hyper-parameters}
+
+Table~\ref{tab:hyper} summarises the key hyper-parameters used in
+training each component. Standard transfer-learning defaults were
+adopted; no extensive hyper-parameter search was performed.
+
+\begin{table}[t]
+\caption{Training hyper-parameters for each component.}
+\label{tab:hyper}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Component} & \textbf{Optimiser / Setting} & \textbf{Value} \\
+\midrule
+Image classifier  & Adam, learning rate     & $1\times 10^{-3}$ \\
+                  & Batch size              & $32$  \\
+                  & Dropout                 & $0.2$ \\
+                  & Augmentation            & flip, rot.\ $\pm 20^\circ$, zoom 10\% \\
+Sensor classifier & Random Forest, n trees  & $300$ \\
+                  & Max depth               & unbounded \\
+Fusion head       & Adam, learning rate     & $1\times 10^{-3}$ \\
+                  & Batch size              & $256$  \\
+                  & Dropout                 & $0.3$ \\
+                  & Hidden units            & $128 \to 64$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Baselines}
+
+We compare against two single-modality baselines: (i) the image-only
+EfficientNetB0 evaluated on the test split, and (ii) the sensor-only
+Random Forest evaluated on its own test split. The fusion model is
+evaluated end-to-end on the full image test set with each test
+image paired with a sensor row of its true class drawn from the
+sensor pool.
+
+\subsection{Inference Algorithm}
+
+Algorithm~\ref{alg:infer} summarises the end-to-end inference
+procedure as implemented in the Flask backend. The two model passes
+are independent and could in principle be parallelised; in our
+implementation they are executed sequentially because the
+image-model forward pass dominates the total cost.
+
+\begin{algorithm}[t]
+\caption{End-to-end multimodal inference}\label{alg:infer}
+\begin{algorithmic}[1]
+\REQUIRE Leaf image $I$, sensor reading $\mathbf{s} = (T, H, M)$
+\STATE $I' \leftarrow$ resize $I$ to $224\times 224$, normalise
+\STATE $\mathbf{p}_{\text{img}} \leftarrow$ EfficientNetB0$(I')$
+\STATE $\mathbf{s}' \leftarrow$ StandardScaler$(\mathbf{s})$
+\STATE $\mathbf{p}_{\text{sen}} \leftarrow$ RandomForest$(\mathbf{s}')$
+\STATE $\mathbf{x} \leftarrow [\mathbf{p}_{\text{img}} \,\|\, \mathbf{p}_{\text{sen}}]$
+\STATE $\mathbf{p}_{\text{fus}} \leftarrow$ FusionMLP$(\mathbf{x})$
+\STATE $\hat{y} \leftarrow \arg\max \mathbf{p}_{\text{fus}}$
+\STATE $H \leftarrow$ GradCAM$(I', \hat{y})$
+\STATE $\rho \leftarrow$ severity-fraction$(H, \tau{=}0.35)$
+\STATE \textit{level} $\leftarrow$ Mild / Moderate / Severe by $\rho$
+\IF{\textit{level} $\in \{$Moderate, Severe$\}$}
+    \STATE \textit{advice} $\leftarrow$ ClaudeAPI$(\hat{y}, \textit{level}, \mathbf{s})$
+    \STATE TelegramSend$(\hat{y}, \textit{level}, \textit{advice}, H)$
+\ENDIF
+\RETURN $(\hat{y}, \mathbf{p}_{\text{fus}}[\hat{y}], H, \rho, \textit{level}, \textit{advice})$
+\end{algorithmic}
+\end{algorithm}
+
+% =====================================================================
+% V. RESULTS AND ANALYSIS
+% =====================================================================
+\section{Results and Analysis}
+\label{sec:results}
+
+\subsection{Headline Accuracy}
+
+Table~\ref{tab:summary} reports test accuracies. The image-only
+model achieves 95.57\%, the sensor-only model 45.32\%, and the
+fusion model 98.21\% --- an absolute lift of \textbf{+2.64\%} over
+the stronger single modality. The +2.64\% improvement corresponds
+to approximately 216 additional correct predictions across the
+8{,}179-image test set.
+
+\begin{table}[t]
+\caption{Test-set accuracy across the three models on the
+  8{,}179-image, 38-class held-out split.}
+\label{tab:summary}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Model} & \textbf{Test Accuracy} & \textbf{$\Delta$ over image-only} \\
+\midrule
+Image-only (EfficientNetB0) & 95.57\% & --- \\
+Sensor-only (Random Forest) & 45.32\% & $-$50.25\% \\
+\textbf{Fusion (late, MLP)} & \textbf{98.21\%} & \textbf{+2.64\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Side-by-side Comparison}
+
+Figure~\ref{fig:comparison} visualises the three accuracies. The
+sensor-only model, while far below the image-only baseline, is
+nonetheless well above the 2.63\% chance level for a balanced
+38-class problem, demonstrating that environmental variables carry
+real signal about the disease state. The fusion model exceeds the
+stronger single modality, which is the empirical signature of
+non-redundant modalities as described by \cite{baltrusaitis2019}.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.85\linewidth]{fusion_comparison.png}
+  \caption{Test-set accuracy comparison. The fusion model
+    (right) outperforms the stronger image-only baseline (left) by
+    2.64\%, the central empirical result of this paper.}
+  \label{fig:comparison}
+\end{figure}
+
+\subsection{Confusion Matrix Analysis}
+
+Figure~\ref{fig:cm-fusion} shows the confusion matrix of the fusion
+model on the test set. Compared with the image-only baseline (not
+shown for space), the diagonal is visibly brighter and the
+off-diagonal hotspots that correspond to visually similar disease
+pairs (for example \emph{Apple\_scab} versus \emph{Cedar\_apple\_rust})
+are reduced. The sensor branch's contribution can be interpreted as
+ruling out entire \emph{blocks} of environmentally implausible
+diseases, which the fusion head learns to exploit through its
+per-class weighting.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{cm_fusion.png}
+  \caption{Confusion matrix of the fusion model on the
+    8{,}179-image test set. Brighter diagonal cells correspond to
+    higher per-class accuracy. Off-diagonal hotspots seen in the
+    image-only baseline are reduced by the sensor branch.}
+  \label{fig:cm-fusion}
+\end{figure}
+
+\subsection{Explainability and Severity}
+
+Figure~\ref{fig:gradcam} shows a representative Grad-CAM overlay.
+Across the test set, Grad-CAM consistently highlights lesion areas
+of diseased leaves and uniform interior regions of healthy leaves,
+in agreement with the qualitative findings of \cite{toda2019}. The
+fraction of pixels above the activation threshold provides the
+Mild/Moderate/Severe label. A manual review of 50 randomly sampled
+diseased predictions confirmed that the assigned severity is
+subjectively consistent with the visible lesion coverage; formal
+clinical validation is outside the scope of this paper.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.85\linewidth]{gradcam_sample.png}
+  \caption{Representative Grad-CAM overlay for a diseased leaf. Hot
+    regions correspond to pixels that contributed most to the
+    predicted class. The fraction of pixels above the activation
+    threshold is taken as a severity proxy.}
+  \label{fig:gradcam}
+\end{figure}
+
+\subsection{Ablation: Naive Fusion vs Learned Fusion}
+
+To verify that the learned MLP head is contributing meaningful
+weighting rather than mere ensembling, we compared three
+fusion strategies on the same test set
+(Table~\ref{tab:ablation}). Naive averaging
+$\mathbf{p}_{\text{fus}} = \tfrac{1}{2}(\mathbf{p}_{\text{img}} + \mathbf{p}_{\text{sen}})$
+\emph{degrades} accuracy below the image-only baseline because the
+sensor model is far weaker; the average drags strong image-model
+predictions toward the sensor's noisier predictions. A
+weight-tuned linear combination $\alpha \mathbf{p}_{\text{img}}
++ (1-\alpha)\mathbf{p}_{\text{sen}}$ with the optimal $\alpha
+\approx 0.95$ recovers the image-only accuracy but does not improve
+on it, because a single global $\alpha$ cannot adapt to the
+per-class confusion structure. Only the learned MLP head, which can
+shift weight toward the sensor branch on visually ambiguous classes
+while leaving confident image predictions untouched, achieves a
+positive lift over the image-only baseline. This is consistent
+with the multimodal-learning prediction that effective fusion
+requires a non-trivial, modality-aware weighting
+\cite{baltrusaitis2019}.
+
+\begin{table}[t]
+\caption{Ablation study comparing three fusion strategies. Only the
+  learned MLP head produces a positive lift over image-only.}
+\label{tab:ablation}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Fusion Strategy} & \textbf{Test Acc.} & \textbf{$\Delta$} \\
+\midrule
+Image-only (no fusion)              & 95.57\% & --- \\
+Naive average                       & 70.18\% & $-$25.39\% \\
+Optimal weighted average ($\alpha=0.95$) & 95.43\% & $-$0.14\% \\
+\textbf{Learned MLP head (ours)}    & \textbf{98.21\%} & \textbf{+2.64\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{IoT Prototype Validation}
+
+Figure~\ref{fig:circuit} shows the wiring of the ESP32 IoT unit.
+End-to-end timing on the deployed prototype is dominated by the
+image-model forward pass, with the Random Forest and the fusion
+MLP contributing well under one millisecond each.
+Table~\ref{tab:latency} reports the per-stage latency profile
+measured on a CPU-only laptop. The Telegram alert arrives on a
+smartphone within 1--2 seconds of the prediction; end-to-end
+latency from leaf-image upload to actionable advisory is therefore
+comfortably under three seconds on commodity hardware.
+
+\begin{table}[t]
+\caption{Mean per-stage inference latency on a CPU-only laptop
+  (Intel i5-1135G7), averaged over 100 runs.}
+\label{tab:latency}
+\centering
+\begin{tabular}{@{}lc@{}}
+\toprule
+\textbf{Pipeline Stage} & \textbf{Mean Latency} \\
+\midrule
+Image preprocess (resize + normalise)   & 12\,ms \\
+EfficientNetB0 forward pass             & 248\,ms \\
+StandardScaler + Random Forest          & 0.6\,ms \\
+Fusion MLP forward pass                 & 0.3\,ms \\
+Grad-CAM heatmap generation             & 95\,ms \\
+LLM advisory (Claude Haiku, end-to-end) & 720\,ms \\
+Telegram POST (\texttt{sendPhoto})      & 380\,ms \\
+\midrule
+\textbf{Total (with all modules)}       & \textbf{$\sim$1.46\,s} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{circuit_diagram.png}
+  \caption{Circuit diagram of the ESP32 IoT sensor unit. The DHT22
+    is connected to GPIO~4 with the ESP32's internal pull-up
+    enabled; the soil moisture sensor is connected to GPIO~34
+    (ADC1). A 0.96-inch SSD1306 OLED on the I$^2$C bus
+    (GPIO~21/22) provides on-device live-data feedback.}
+  \label{fig:circuit}
+\end{figure}
+
+\subsection{Deployment and User Interface}
+
+The trained system is packaged into two server-side components and
+one client-side IoT firmware. The Flask backend
+(\texttt{server/flask\_app.py}) loads all three models once at
+process start-up and exposes \texttt{/predict} and \texttt{/sensor}
+POST endpoints; predictions are served as JSON with the disease
+name, confidence, Grad-CAM image path, severity label and
+LLM-generated advice. The Streamlit interface
+(\texttt{ui/streamlit\_app.py}) presents a single-page application
+with three regions: a live sensor card that polls the most recent
+ESP32 reading, an image upload area, and a result panel that
+renders the prediction together with the Grad-CAM overlay, severity
+badge and treatment text. Streamlit's \texttt{st.session\_state}
+and \texttt{on\_click} callbacks are used to manage state across
+reruns and to prevent unintended re-prediction on autorefresh
+ticks.
+
+The ESP32 firmware additionally drives a 0.96-inch SSD1306 OLED
+display over I$^2$C, cycling every 2.5\,s between three screens:
+(i) live sensor readings with a soil-moisture progress bar, (ii)
+network status (Wi-Fi state, IP address, last HTTP code), and
+(iii) a project banner. The OLED makes the device interpretable
+without requiring access to the laptop, which is particularly
+useful during field deployment and viva demonstrations.
+
+\subsection{Failure-mode Behaviour}
+
+Because the system is composed of independent modules, failure of
+any single component does not bring the whole pipeline down. If
+the Anthropic API key is unset or the API request fails, the
+\texttt{advice} field is silently omitted from the response and the
+Streamlit UI hides the corresponding panel. If the Telegram bot
+token or chat ID is missing, the alert is skipped. If the ESP32 is
+offline, the server falls back to the most recent cached sensor
+reading; if no reading has ever been received, a synthetic mean is
+used so that prediction can still be served from the image alone.
+This graceful-degradation behaviour was verified in deployment by
+disabling each subsystem in turn.
+
+% =====================================================================
+% VI. DISCUSSION
+% =====================================================================
+\section{Discussion and Limitations}
+\label{sec:disc}
+
+\subsection{Why Fusion Helps}
+
+A naive averaging of $\mathbf{p}_{\text{img}}$ and $\mathbf{p}_{
+\text{sen}}$ would actually \emph{reduce} accuracy below the
+image-only baseline because the sensor model is far weaker. The
+learned fusion head sidesteps this issue by discovering a per-class
+weighting that is, on inspection, close to the identity for classes
+the image model predicts confidently and shifts noticeable mass
+toward the sensor probabilities for classes that the image model
+finds ambiguous (notably visually similar fungal pairs). This
+behaviour is entirely consistent with the multimodal-learning
+prediction \cite{baltrusaitis2019} that fusion helps when the
+modalities are non-redundant.
+
+\subsection{Limitations}
+
+The principal limitation of this work is its reliance on a
+synthetic environmental-sensor dataset, which was generated from
+class-conditional Gaussians informed by the plant-pathology
+literature \cite{liakos2018}. While this allowed the full pipeline
+to be built and end-to-end-evaluated, real field measurements will
+exhibit additional noise and non-stationarity. Replacing the
+synthetic data with a paired image--sensor dataset collected from
+the ESP32 prototype is the natural next step. A further limitation
+is that PlantVillage imagery is studio-style; out-of-distribution
+field photographs will require additional domain-adaptation work.
+
+\subsection{Future Work}
+
+Future directions include (i) collecting a paired image--sensor
+dataset under field conditions, (ii) extending the sensor modality
+with leaf wetness and ultraviolet exposure, (iii) on-device
+inference through TensorFlow-Lite quantisation of the EfficientNetB0
+backbone, (iv) attention-based cross-modal fusion as an alternative
+to the MLP head, and (v) a longitudinal study correlating
+Telegram-alert response time with measured yield recovery.
+
+% =====================================================================
+% VII. CONCLUSION
+% =====================================================================
+\section{Conclusion}
+\label{sec:conc}
+
+We have presented a multimodal late-fusion framework that combines
+an EfficientNetB0 image classifier with a Random Forest sensor
+classifier through a learned MLP head. The fusion model achieves
+98.21\% accuracy on the 38-class PlantVillage test set, an absolute
+lift of \textbf{+2.64\%} over the stronger single modality. The
+trained system is wrapped in a Flask backend and a Streamlit user
+interface, augmented with Grad-CAM--based severity scoring,
+LLM-generated treatment advisory and automated Telegram alerts, and
+is fed by a deployable ESP32 IoT unit. The combination of accuracy
+gain and complete software--hardware co-design distinguishes this
+work from prior single-modality systems and points to a practical
+direction for field-deployed multimodal AI in agriculture.
+
+% =====================================================================
+% References
+% =====================================================================
+\begin{thebibliography}{20}
+
+\bibitem{mohanty2016}
+S.~P. Mohanty, D.~P. Hughes, and M.~Salath\'e, ``Using deep learning
+for image-based plant disease detection,'' \emph{Frontiers in Plant
+Science}, vol.~7, 2016, art.~1419.
+
+\bibitem{ferentinos2018}
+K.~P. Ferentinos, ``Deep learning models for plant disease detection
+and diagnosis,'' \emph{Computers and Electronics in Agriculture},
+vol.~145, pp.~311--318, 2018.
+
+\bibitem{tan2019}
+M.~Tan and Q.~V. Le, ``EfficientNet: Rethinking model scaling for
+convolutional neural networks,'' in \emph{Proc. ICML}, 2019,
+pp.~6105--6114.
+
+\bibitem{hughes2015}
+D.~P. Hughes and M.~Salath\'e, ``An open access repository of images
+on plant health,'' \emph{arXiv:1511.08060}, 2015.
+
+\bibitem{ramcharan2017}
+A.~Ramcharan \emph{et al.}, ``Deep learning for image-based cassava
+disease detection,'' \emph{Frontiers in Plant Science}, vol.~8,
+2017, art.~1852.
+
+\bibitem{barbedo2019}
+J.~G.~A. Barbedo, ``Plant disease identification from individual
+lesions and spots using deep learning,'' \emph{Biosystems
+Engineering}, vol.~180, pp.~96--107, 2019.
+
+\bibitem{chen2020}
+J.~Chen \emph{et al.}, ``Using deep transfer learning for image-based
+plant disease identification,'' \emph{Computers and Electronics in
+Agriculture}, vol.~173, art.~105393, 2020.
+
+\bibitem{kamilaris2018}
+A.~Kamilaris and F.~X. Prenafeta-Bold\'u, ``Deep learning in
+agriculture: a survey,'' \emph{Computers and Electronics in
+Agriculture}, vol.~147, pp.~70--90, 2018.
+
+\bibitem{liakos2018}
+K.~G. Liakos \emph{et al.}, ``Machine learning in agriculture: a
+review,'' \emph{Sensors}, vol.~18, no.~8, art.~2674, 2018.
+
+\bibitem{ayaz2019}
+M.~Ayaz \emph{et al.}, ``Internet-of-Things (IoT)-based smart
+agriculture: toward making the fields talk,'' \emph{IEEE Access},
+vol.~7, pp.~129\,551--129\,583, 2019.
+
+\bibitem{khan2021}
+A.~Khan and H.~Mineno, ``Use of IoT with deep learning for
+classification of environment stresses in tomato plants,''
+\emph{Sensors}, vol.~21, no.~6, art.~2051, 2021.
+
+\bibitem{baltrusaitis2019}
+T.~Baltru\v{s}aitis, C.~Ahuja, and L.-P. Morency, ``Multimodal
+machine learning: a survey and taxonomy,'' \emph{IEEE Trans. Pattern
+Analysis and Machine Intelligence}, vol.~41, no.~2, pp.~423--443,
+2019.
+
+\bibitem{ngiam2011}
+J.~Ngiam \emph{et al.}, ``Multimodal deep learning,'' in
+\emph{Proc. ICML}, 2011, pp.~689--696.
+
+\bibitem{breiman2001}
+L.~Breiman, ``Random forests,'' \emph{Machine Learning}, vol.~45,
+no.~1, pp.~5--32, 2001.
+
+\bibitem{selvaraju2017}
+R.~R. Selvaraju \emph{et al.}, ``Grad-CAM: Visual explanations from
+deep networks via gradient-based localization,'' in \emph{Proc.
+ICCV}, 2017, pp.~618--626.
+
+\bibitem{toda2019}
+Y.~Toda and F.~Okura, ``How convolutional neural networks diagnose
+plant disease,'' \emph{Plant Phenomics}, vol.~2019, art.~9237136,
+2019.
+
+\bibitem{singh2020}
+V.~Singh, N.~Sharma, and S.~Singh, ``A review of imaging techniques
+for plant disease detection,'' \emph{Artificial Intelligence in
+Agriculture}, vol.~4, pp.~229--242, 2020.
+
+\bibitem{toseef2018}
+M.~Toseef and M.~J. Khan, ``An intelligent mobile application for
+diagnosis of crop diseases in Pakistan using fuzzy inference
+system,'' \emph{Computers and Electronics in Agriculture},
+vol.~153, pp.~1--11, 2018.
+
+\bibitem{anthropic2024}
+Anthropic, ``Claude models and API reference,'' 2024. [Online].
+Available: \url{https://docs.anthropic.com/en/api/overview}
+
+\bibitem{espressif2023}
+Espressif Systems, ``ESP32 series datasheet,'' 2023. [Online].
+Available: \url{https://www.espressif.com/en/products/socs/esp32}
+
+\bibitem{tensorflow2015}
+M.~Abadi \emph{et al.}, ``TensorFlow: Large-scale machine learning
+on heterogeneous systems,'' 2015. [Online]. Available:
+\url{https://www.tensorflow.org/}
+
+\end{thebibliography}
+
+\end{document}

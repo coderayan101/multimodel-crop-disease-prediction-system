@@ -1,0 +1,8 @@
+{
+  "image_test_accuracy": 95.57,
+  "sensor_test_accuracy": 45.68,
+  "fusion_test_accuracy": 98.21,
+  "fusion_lift_over_image": 2.64,
+  "total_test_images": 8179,
+  "num_classes": 38
+}

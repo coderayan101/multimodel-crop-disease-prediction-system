@@ -1,0 +1,12 @@
+============================================================
+Multimodal Ablation Report (validation set)
+============================================================
+Number of validation samples: 760
+Number of classes:            38
+
+Image-only  accuracy:  0.9316
+Sensor-only accuracy:  0.4605
+Fusion      accuracy:  0.9855
+
+Lift of fusion over image-only: +5.39 percentage points
+Lift of fusion over sensor-only: +52.50 percentage points
